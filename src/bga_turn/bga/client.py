@@ -10,6 +10,7 @@ import time
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from typing import Any
+from urllib.parse import parse_qs, urlparse
 
 import requests
 import websockets
@@ -34,6 +35,14 @@ class BgaNotPublicError(BgaClientError):
 
 class BgaTableUnavailableError(BgaNotPublicError):
     pass
+
+
+class BgaLoginRequiredError(BgaNotPublicError):
+    """BGA sent the anonymous visitor to its sign-in page instead of the game.
+
+    This says nothing about whether the game is over: BGA now asks visitors to
+    sign in before they can watch a running table.
+    """
 
 
 class BgaTableFinishedError(BgaNotPublicError):
@@ -721,6 +730,11 @@ class BgaClient:
         if response.status_code >= 400:
             raise BgaNotPublicError(tr("error_public_page_http", status_code=response.status_code))
 
+        if self._is_login_wall_url(response.url):
+            raise BgaLoginRequiredError(
+                tr("error_table_login_required", final_url=response.url)
+            )
+
         if not used_tableview_fallback and table_info.gameserver and table_info.game_name:
             expected_path_segment = f"/{table_info.gameserver}/{table_info.game_name}"
             if expected_path_segment not in response.url:
@@ -735,6 +749,20 @@ class BgaClient:
         roster = self._load_public_player_roster(table_info, html)
         initial_state = self._extract_initial_state_from_html(html)
         return bootstrap, initial_state, roster
+
+    @staticmethod
+    def _is_login_wall_url(url: str) -> bool:
+        """Return True when ``url`` is BGA's sign-in / account page.
+
+        Since December 2026 BGA redirects anonymous visitors of a running game
+        page to ``/account?warn&redirect=...`` rather than showing the game.
+        """
+        parsed = urlparse(url or "")
+        path = parsed.path.rstrip("/").lower()
+        if path in {"/account", "/account/login", "/login"}:
+            return True
+        query = parse_qs(parsed.query, keep_blank_values=True)
+        return "redirect" in query and path.startswith("/account")
 
     def _load_public_player_roster(self, table_info: BgaTableInfo, html: str) -> dict[str, str]:
         """Return the authoritative ``{player_id: username}`` roster for the table.
