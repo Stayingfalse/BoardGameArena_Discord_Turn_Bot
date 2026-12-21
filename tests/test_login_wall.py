@@ -140,3 +140,47 @@ def test_login_wall_signs_in_and_retries_the_game_page(monkeypatch):
         client._load_public_bootstrap(_table_info())
     assert not isinstance(caught.value, BgaLoginRequiredError)
     assert pages == []
+
+
+def _forbidden():
+    import discord
+
+    return discord.Forbidden(SimpleNamespace(status=403, reason="Forbidden"), {"code": 50013, "message": "Missing Permissions"})
+
+
+async def test_missing_permission_to_post_does_not_raise(database, bot, monkeypatch):
+    """A 403 on sending must not escape, or a finished table is never cleaned up."""
+    monitor = BgaMonitor(bot, database, bga_client=None, poll_seconds=15)
+    channel = SimpleNamespace(id=1001)
+
+    async def resolve_channel(subscription, table_id):
+        return channel
+
+    async def no_message(subscription, channel):
+        return None
+
+    async def no_users(card):
+        return []
+
+    async def forbidden_call(*args, **kwargs):
+        raise _forbidden()
+
+    monkeypatch.setattr(monitor, "_resolve_channel", resolve_channel)
+    monkeypatch.setattr(monitor, "_is_supported_message_channel", lambda channel: True)
+    monkeypatch.setattr(monitor, "_card_data", lambda **kwargs: SimpleNamespace())
+    monkeypatch.setattr("bga_turn.bga.monitor.cards.card_signature", lambda card: "sig")
+    monkeypatch.setattr("bga_turn.bga.monitor.cards.build_card", lambda card, users: object())
+    monkeypatch.setattr(monitor, "_resolve_tracked_message", no_message)
+    monkeypatch.setattr(monitor, "_linked_users_for_card", no_users)
+    monkeypatch.setattr(monitor.discord, "io_allowed", lambda: True)
+    monkeypatch.setattr(monitor.discord, "call", forbidden_call)
+
+    subscription = SimpleNamespace(subscription_id=1, channel_id="1001")
+    await monitor._publish_or_update_lifecycle_message_locked(
+        subscription=subscription,
+        table_id="952044409",
+        lifecycle_state=BgaMonitor.LIFECYCLE_FINISHED,
+        waiting_ids=[],
+        player_names={},
+        snapshot=None,
+    )

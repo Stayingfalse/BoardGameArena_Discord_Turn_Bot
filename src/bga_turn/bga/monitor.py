@@ -765,13 +765,27 @@ class BgaMonitor:
         layout_view = cards.build_card(card, await self._linked_users_for_card(card))
 
         if message is None:
-            sent = await self.discord.call(
-                "send_lifecycle",
-                table_id,
-                lambda: channel.send(view=layout_view),
-                channel_id=str(channel.id),
-                operation_kind="send",
-            )
+            try:
+                sent = await self.discord.call(
+                    "send_lifecycle",
+                    table_id,
+                    lambda: channel.send(view=layout_view),
+                    channel_id=str(channel.id),
+                    operation_kind="send",
+                )
+            except discord.HTTPException as exc:
+                # For example 403 Missing Permissions: the bot can no longer post in
+                # this channel. Raising here would stop a finished table from ever
+                # being cleaned up, and its worker would retry every few seconds.
+                LOGGER.warning(
+                    tr(
+                        "notification_send_failed",
+                        table_id=table_id,
+                        channel_id=subscription.channel_id,
+                        error=exc,
+                    )
+                )
+                return
             if sent is None:
                 LOGGER.error(
                     tr(
