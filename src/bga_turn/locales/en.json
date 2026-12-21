@@ -311,5 +311,12 @@
   "cn_seats_done_replaced": "(It was linked to {user}, who is now unlinked.)",
   "cn_seats_done_released": "✅ {user} is no longer linked to a name in this room.",
   "cn_pings_in_thread": "-# 🔔 Turn pings for this room go to {thread}, so this channel stays quiet.",
-  "cn_ping_thread_intro": "🔔 Turn pings for Codenames room `{room}` go here, so {channel} stays quiet for everyone else. The live card stays in {channel}, with a copy here."
+  "cn_ping_thread_intro": "🔔 Turn pings for Codenames room `{room}` go here, so {channel} stays quiet for everyone else. The live card stays in {channel}, with a copy here.",
+  "error_table_login_required": "BGA sent the visitor to its sign-in page ({final_url}); the game cannot be watched without signing in.",
+  "table_login_required": "Table {table_id}: BGA now asks visitors to sign in before watching, so turns cannot be followed. Checking the table status for the result instead.",
+  "table_unavailable_still_running": "Table {table_id} could not be watched ({error}), but BGA still lists it as running; not marking it finished.",
+  "table_login_required_note": "⚠️ BGA asks the bot to sign in before it can watch a game, so it cannot see whose turn it is. It will still post the result when the game ends.",
+  "bga_signed_in": "Signed in to BGA as {username}.",
+  "bga_sign_in_failed": "Could not sign in to BGA as {username}: {reason}",
+  "bga_sign_in_no_token": "BGA's sign-in page did not include a request token."
 }

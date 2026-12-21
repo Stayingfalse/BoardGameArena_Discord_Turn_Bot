@@ -143,6 +143,12 @@ DISCORD_TOKEN=paste_your_bot_token_here
 # Your Discord server ID. Speeds up slash command registration to this server only.
 DISCORD_GUILD_ID=paste_your_server_id_here
 
+# --- BGA account (needed to follow turns) ---
+# BGA asks visitors to sign in before they can watch a game. Use a separate BGA
+# account for the bot, not a player's own. Without these the bot only posts results.
+BGA_USERNAME=
+BGA_PASSWORD=
+
 # --- Bot behaviour ---
 BGA_POLL_SECONDS=15             # How often the monitor checks watched tables (seconds)
 BGA_DB_PATH=bga_bot.db          # SQLite database file path
@@ -191,6 +197,8 @@ DASHBOARD_SECRET_KEY=
 | `DISCORD_TOKEN` | ✅ | — | Bot token from the Discord Developer Portal → Bot tab |
 | `DISCORD_GUILD_ID` | — | — | Comma-separated server ID(s) for fast guild-scoped command sync (recommended during setup) |
 | `DISCORD_CLEAR_GLOBAL_COMMANDS` | — | `0` | Set to `1` once to remove stale global slash commands, then back to `0` |
+| `BGA_USERNAME` | — | — | Email or username of the BGA account the bot signs in with to watch games. Use an account of its own |
+| `BGA_PASSWORD` | — | — | Password for `BGA_USERNAME`. Without both, BGA's sign-in wall stops the bot following turns: it only posts results |
 | `BGA_POLL_SECONDS` | — | `15` | Seconds between monitor scheduler ticks |
 | `BGA_DB_PATH` | — | `bga_bot.db` | SQLite database file path |
 | `BGA_WS_URL` | — | `wss://ws-x1.boardgamearena.com/connection/websocket` | Public BGA websocket URL |

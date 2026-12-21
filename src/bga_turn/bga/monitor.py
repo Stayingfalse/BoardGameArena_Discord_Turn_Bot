@@ -10,7 +10,15 @@ import discord
 from discord.ext import tasks
 
 from . import cards
-from .client import BgaClient, BgaClientError, BgaNotPublicError, BgaRateLimitError, BgaServerError, BgaTableUnavailableError
+from .client import (
+    BgaClient,
+    BgaClientError,
+    BgaLoginRequiredError,
+    BgaNotPublicError,
+    BgaRateLimitError,
+    BgaServerError,
+    BgaTableUnavailableError,
+)
 from ..database import AsyncDatabase, Database
 from ..discord_io import DiscordRateLimiter
 from ..i18n import tr
@@ -89,6 +97,8 @@ class BgaMonitor:
         # Optional error note displayed in the Discord message for a table when it
         # has seen enough consecutive server errors to warrant user-visible feedback.
         self._table_error_note: dict[str, str | None] = {}
+        # Tables whose game page BGA hides behind its sign-in page.
+        self._login_wall_tables: set[str] = set()
         self.sync_tables.change_interval(seconds=self._poll_seconds)
 
     def start(self) -> None:
@@ -284,13 +294,33 @@ class BgaMonitor:
                     current_waiting_ids=current_waiting_ids,
                     known_player_names=known_player_names,
                 ):
+                    self._login_wall_tables.discard(table_id)
                     current_waiting_ids = state.waiting_ids or current_waiting_ids
                     known_player_names.update(state.player_names)
                     await self._apply_table_state(table_id, reference.game_name or "unknown", state)
 
             except asyncio.CancelledError:
                 raise
+            except BgaLoginRequiredError:
+                # BGA now sends anonymous visitors of a running game to its sign-in
+                # page. That is not the end of the game: keep polling the public
+                # table status (top of this loop), which still reports the result.
+                if table_id not in self._login_wall_tables:
+                    self._login_wall_tables.add(table_id)
+                    LOGGER.warning(tr("table_login_required", table_id=table_id))
+                    self._table_error_note[table_id] = tr("table_login_required_note")
+                    await self._push_error_note_to_discord(table_id)
+                else:
+                    self._table_error_note[table_id] = tr("table_login_required_note")
+                await asyncio.sleep(max(self._poll_seconds, 60))
             except BgaTableUnavailableError as exc:
+                if await self._table_still_running(table_id):
+                    LOGGER.warning(
+                        tr("table_unavailable_still_running", table_id=table_id, error=exc)
+                    )
+                    await asyncio.sleep(backoff_seconds)
+                    backoff_seconds = min(backoff_seconds * 2, 60)
+                    continue
                 LOGGER.warning(tr("table_unavailable_autounwatch", table_id=table_id, error=exc))
                 subscriptions = await self._subscriptions_for_table(table_id)
                 if subscriptions:
@@ -367,6 +397,26 @@ class BgaMonitor:
                         await self._push_error_note_to_discord(table_id)
                 await asyncio.sleep(backoff_seconds)
                 backoff_seconds = min(backoff_seconds * 2, 60)
+
+    async def _table_still_running(self, table_id: str) -> bool:
+        """Return True when BGA's public table status says the game is not over.
+
+        Used before closing a table because its game page could not be opened:
+        that page can fail for reasons that have nothing to do with the game
+        ending (for example a sign-in wall), so only the table status decides.
+        """
+        subscriptions = await self._subscriptions_for_table(table_id)
+        if not subscriptions:
+            return False
+        try:
+            snapshot = await asyncio.to_thread(
+                self.bga_client.fetch_public_table_snapshot,
+                table_id,
+                subscriptions[0].base_url or BASE_URL,
+            )
+        except BgaClientError:
+            return False
+        return not snapshot.is_finished and snapshot.status in BgaClient._PLAYING_TABLE_STATUSES
 
     async def _apply_table_state(self, table_id: str, fallback_game_name: str, state) -> None:
         subscriptions = await self._subscriptions_for_table(table_id)
@@ -552,6 +602,7 @@ class BgaMonitor:
             self._active_messages.pop(subscription.subscription_id, None)
 
         self._table_tasks.pop(table_id, None)
+        self._login_wall_tables.discard(table_id)
         LOGGER.info(tr("table_finished_cleanup", table_id=table_id))
 
     async def _delete_tracked_message(
