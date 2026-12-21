@@ -208,6 +208,8 @@ class BgaClient:
         websocket_url: str = "wss://ws-x1.boardgamearena.com/connection/websocket",
         *,
         enable_tableinfos_fallback: bool = False,
+        username: str | None = None,
+        password: str | None = None,
     ) -> None:
         self.timeout = timeout
         self.websocket_url = websocket_url
@@ -219,6 +221,88 @@ class BgaClient:
         self._thread_local = threading.local()
         self._roster_cache_lock = threading.Lock()
         self._roster_cache: dict[str, tuple[float, dict[str, str]]] = {}
+        # BGA account the bot signs in with to watch games. Every thread-local
+        # session shares one cookie jar, so a single sign-in serves them all.
+        self._username = (username or "").strip() or None
+        self._password = password or None
+        self._cookies = requests.cookies.RequestsCookieJar()
+        self._login_lock = threading.Lock()
+        self._login_failures = 0
+        self._next_login_at = 0.0
+        self.signed_in_as: str | None = None
+
+    @property
+    def has_credentials(self) -> bool:
+        return bool(self._username and self._password)
+
+    def sign_in(self) -> bool:
+        """Sign in to BGA with the configured account; return True on success.
+
+        Attempts are spaced out (1 minute, doubling after each failure up to
+        an hour) so a wrong password never hammers BGA or locks the account.
+        Concurrent callers wait for the attempt already under way.
+        """
+        if not self.has_credentials:
+            return False
+        attempt_started = time.monotonic()
+        with self._login_lock:
+            if self.signed_in_as and self._last_login_at >= attempt_started - 5:
+                # Another thread signed in while this one waited for the lock.
+                return True
+            now = time.monotonic()
+            if now < self._next_login_at:
+                return False
+            try:
+                ok = self._sign_in_once()
+            except (requests.RequestException, BgaClientError, ValueError) as exc:
+                LOGGER.warning(tr("bga_sign_in_failed", username=self._username, reason=exc))
+                ok = False
+            if ok:
+                self._login_failures = 0
+                self._last_login_at = time.monotonic()
+                self._next_login_at = self._last_login_at + 60
+                return True
+            self.signed_in_as = None
+            self._login_failures += 1
+            self._next_login_at = time.monotonic() + min(60 * 2 ** (self._login_failures - 1), 3600)
+            return False
+
+    _last_login_at = 0.0
+
+    def _sign_in_once(self) -> bool:
+        page = self._http_get(f"{BASE_URL}/account", timeout=self.timeout)
+        self._raise_for_bga_status(page)
+        token_match = self._REQUEST_TOKEN_PATTERN.search(page.text)
+        if token_match is None:
+            raise BgaClientError(tr("bga_sign_in_no_token"))
+        token = token_match.group("token")
+        parsed = urlparse(page.url)
+        login_url = f"{parsed.scheme}://{parsed.netloc}/account/auth/loginUserWithPassword.html"
+        response = self._get_session().post(
+            login_url,
+            data={
+                "username": self._username,
+                "password": self._password,
+                "remember_me": "true",
+                "request_token": token,
+            },
+            headers={"X-Request-Token": token, "Accept": "application/json"},
+            timeout=self.timeout,
+        )
+        self._raise_for_bga_status(response)
+        payload = response.json()
+        data = payload.get("data") if isinstance(payload, dict) else None
+        if isinstance(data, dict) and data.get("success"):
+            self.signed_in_as = str(data.get("username") or self._username)
+            LOGGER.info(tr("bga_signed_in", username=self.signed_in_as))
+            return True
+        reason = (
+            (data or {}).get("message")
+            or (payload.get("error") if isinstance(payload, dict) else None)
+            or "unknown"
+        )
+        LOGGER.warning(tr("bga_sign_in_failed", username=self._username, reason=reason))
+        return False
 
     def build_public_table_info(
         self,
@@ -336,6 +420,7 @@ class BgaClient:
         session: requests.Session | None = getattr(self._thread_local, "session", None)
         if session is None:
             session = requests.Session()
+            session.cookies = self._cookies
             session.headers.update(
                 {
                     "User-Agent": (
@@ -729,6 +814,17 @@ class BgaClient:
 
         if response.status_code >= 400:
             raise BgaNotPublicError(tr("error_public_page_http", status_code=response.status_code))
+
+        if self._is_login_wall_url(response.url) and self.sign_in():
+            # Signed in (again): the session may simply have expired.
+            try:
+                response = self._http_get(table_info.table_url, timeout=self.timeout)
+            except requests.RequestException as exc:
+                raise BgaClientError(
+                    tr("error_load_public_page", table_url=table_info.table_url, error=exc)
+                ) from exc
+            self._raise_for_bga_status(response)
+            used_tableview_fallback = False
 
         if self._is_login_wall_url(response.url):
             raise BgaLoginRequiredError(

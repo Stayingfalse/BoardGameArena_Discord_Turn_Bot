@@ -400,7 +400,16 @@ def main() -> None:
         timeout=30,
         websocket_url=websocket_url,
         enable_tableinfos_fallback=enable_tableinfos_fallback,
+        username=os.getenv("BGA_USERNAME"),
+        password=os.getenv("BGA_PASSWORD"),
     )
+    if bga_client.has_credentials:
+        bga_client.sign_in()
+    else:
+        logging.getLogger(__name__).warning(
+            "BGA_USERNAME / BGA_PASSWORD are not set: BGA asks visitors to sign in, "
+            "so the bot cannot follow turns, only post results."
+        )
 
     bot = BgaDiscordBot(
         database=database,

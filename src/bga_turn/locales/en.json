@@ -315,5 +315,8 @@
   "error_table_login_required": "BGA sent the visitor to its sign-in page ({final_url}); the game cannot be watched without signing in.",
   "table_login_required": "Table {table_id}: BGA now asks visitors to sign in before watching, so turns cannot be followed. Checking the table status for the result instead.",
   "table_unavailable_still_running": "Table {table_id} could not be watched ({error}), but BGA still lists it as running; not marking it finished.",
-  "table_login_required_note": "⚠️ BGA now asks visitors to sign in before they can watch a game, so the bot cannot see whose turn it is. It will still post the result when the game ends."
+  "table_login_required_note": "⚠️ BGA asks the bot to sign in before it can watch a game, so it cannot see whose turn it is. It will still post the result when the game ends.",
+  "bga_signed_in": "Signed in to BGA as {username}.",
+  "bga_sign_in_failed": "Could not sign in to BGA as {username}: {reason}",
+  "bga_sign_in_no_token": "BGA's sign-in page did not include a request token."
 }
