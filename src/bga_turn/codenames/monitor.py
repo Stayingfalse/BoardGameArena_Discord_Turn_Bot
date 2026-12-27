@@ -18,6 +18,7 @@ from collections.abc import Awaitable, Callable
 
 import discord
 
+from ..bridge.store import CodenamesBinding
 from ..database import AsyncDatabase, Database
 from ..discord_io import DiscordRateLimiter
 from ..i18n import tr
@@ -56,6 +57,7 @@ _CHANNEL_SUFFIX = "_channel"
 _PING_THREAD_RETRY_SECONDS = 600
 _TURN_STARTED_KEY = "turn_started_at"  # unix seconds
 _REMINDED_KEY = "reminded_at"  # unix seconds
+_UNPINGED_KEY = "turn_unpinged"  # the turn began while the match was played live
 # The tournament's number for this game ("Game 2" of the match), shown instead of the room's own count.
 MATCH_GAME_KEY = "match_game"
 
@@ -509,7 +511,12 @@ class CodenamesMonitor:
             return
 
         if view.turn_key != game.turn_key:
-            state = await self._send_turn_ping(watch, game, view, links, channel, message)
+            quiet = view.turn_key is not None and self._is_quiet(await self.db.get_codenames_binding(watch.channel_id))
+            if quiet:
+                await self._delete_ping(watch, game)
+                state = {**game.state, _PING_KEY: None, _UNPINGED_KEY: True}
+            else:
+                state = await self._send_turn_ping(watch, game, view, links, channel, message)
             state[_TURN_STARTED_KEY] = int(self._clock())
             state.pop(_REMINDED_KEY, None)
             await self.db.update_codenames_game(game.game_id, turn_key=view.turn_key, state=state)
@@ -552,6 +559,7 @@ class CodenamesMonitor:
             )
             ping_id = sent.id if sent is not None else None
         state = dict(game.state)
+        state.pop(_UNPINGED_KEY, None)
         state[_PING_KEY] = ping_id
         state[_PING_VIA_KEY] = poster.via
         state[_PING_KEY + _CHANNEL_SUFFIX] = str(target.id)
@@ -570,6 +578,11 @@ class CodenamesMonitor:
                 raise
             except Exception:
                 LOGGER.exception("Codenames reminders failed")
+
+    def _is_quiet(self, binding: CodenamesBinding | None, now: float | None = None) -> bool:
+        """Whether the tournament says this match is being played live, so turns need no pings."""
+        now = self._clock() if now is None else now
+        return binding is not None and binding.quiet_until is not None and now < binding.quiet_until
 
     def _reminder_interval(self, deadline: int | None, now: float) -> float:
         """How long a turn may wait between pings; shorter close to a tournament deadline."""
@@ -601,9 +614,12 @@ class CodenamesMonitor:
                         await self.db.update_codenames_game(game.game_id, state=state)
                         continue
                     binding = await self.db.get_codenames_binding(watch.channel_id)
+                    if self._is_quiet(binding, now):
+                        continue
                     deadline = binding.deadline if binding is not None else None
+                    unpinged = bool(game.state.get(_UNPINGED_KEY))  # the live night ended on this turn
                     last = game.state.get(_REMINDED_KEY) or started
-                    if now - last < self._reminder_interval(deadline, now):
+                    if not unpinged and now - last < self._reminder_interval(deadline, now):
                         continue
                     channel = await self._channel(watch)
                     if channel is None:

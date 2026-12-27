@@ -370,3 +370,11 @@ async def test_api_reports_when_the_site_will_not_make_a_room(table_api):
     await _bind_match(table_api)
     response = await table_api.post(TABLE_URL, headers=AUTH)
     assert response.status == 502
+
+
+async def test_api_stores_when_a_live_night_ends(api, database):
+    path = f"/api/bridge/codenames/bindings/{CHANNEL}"
+    body = {"guild_id": GUILD, "external_ref": "R1M2", "players": PLAYERS, "quiet_until": 1_800_000_000}
+    assert (await (await api.put(path, json=body, headers=AUTH)).json())["quiet_until"] == 1_800_000_000
+    assert database.get_codenames_binding(str(CHANNEL)).quiet_until == 1_800_000_000
+    assert (await api.put(path, json={**body, "quiet_until": "soon"}, headers=AUTH)).status == 400

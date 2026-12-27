@@ -27,6 +27,8 @@ class CodenamesBinding:
     lineup: dict | None = None
     # Unix seconds when the tournament round ends, if it has a deadline.
     deadline: int | None = None
+    # Unix seconds until which turns aren't pinged: the players are together, playing live.
+    quiet_until: int | None = None
     # The newest outbox_id in this channel when the line-up last changed: a line-up
     # sent after a result was queued is newer than that result, even if the
     # tournament never received it (None for bindings stored before this was kept).
@@ -71,6 +73,7 @@ class BridgeStore:
         player_names: dict[str, str] | None = None,
         lineup: dict | None = None,
         deadline: int | None = None,
+        quiet_until: int | None = None,
     ) -> CodenamesBinding:
         now = utc_now_iso()
         with self._lock:
@@ -84,6 +87,7 @@ class BridgeStore:
                     "player_names": player_names or {},
                     "lineup": lineup,
                     "deadline": deadline,
+                    "quiet_until": quiet_until,
                     "lineup_after_outbox_id": lineup_after,
                 }
             )
@@ -257,6 +261,7 @@ def _row_to_binding(row: sqlite3.Row) -> CodenamesBinding:
         player_names={str(k): str(v) for k, v in names.items()} if isinstance(names, dict) else {},
         lineup=lineup if isinstance(lineup, dict) else None,
         deadline=details.get("deadline") if isinstance(details.get("deadline"), int) else None,
+        quiet_until=details.get("quiet_until") if isinstance(details.get("quiet_until"), int) else None,
         lineup_after_outbox_id=lineup_after if isinstance(lineup_after, int) else None,
         created_at=row["created_at"],
         updated_at=row["updated_at"],

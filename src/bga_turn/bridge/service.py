@@ -98,6 +98,7 @@ class TournamentBridge:
         player_names: dict[str, str] | None = None,
         lineup: dict | None = None,
         deadline: int | None = None,
+        quiet_until: int | None = None,
     ) -> CodenamesBinding:
         """Bind *channel_id* to a tournament match; rooms already watched there pick it up too."""
         binding = await self.db.upsert_codenames_binding(
@@ -108,6 +109,7 @@ class TournamentBridge:
             player_names=player_names,
             lineup=lineup,
             deadline=deadline,
+            quiet_until=quiet_until,
         )
         for watch in await self.watches_in(channel_id, guild_id):
             await self.invite_players(watch, binding)
@@ -301,6 +303,7 @@ def binding_json(binding: CodenamesBinding) -> dict:
         "player_names": binding.player_names,
         "lineup": binding.lineup,
         "deadline": binding.deadline,
+        "quiet_until": binding.quiet_until,
         "created_at": binding.created_at,
         "updated_at": binding.updated_at,
     }
