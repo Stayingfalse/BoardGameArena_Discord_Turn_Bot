@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+# Stands in for the Discord user who requested a table, when the tournament did.
+TOURNAMENT_REQUESTER = "tournament"
+
 
 @dataclass(slots=True)
 class CodenamesRoom:
@@ -50,3 +53,16 @@ class CodenamesPlayer:
     player_id: str
     display_name: str | None
     discord_user_id: str | None
+
+
+@dataclass(slots=True)
+class CodenamesTable:
+    """A room the bot created and hosts."""
+
+    room_id: str
+    guild_id: str
+    channel_id: str
+    requested_by: str
+    players: list[str] = field(default_factory=list)
+    lineup: dict | None = None
+    created_at: str = ""

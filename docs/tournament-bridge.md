@@ -60,6 +60,36 @@ Results are kept in a database outbox until the tournament accepts them, so a
 restart or an outage on either side loses nothing. Each game has a stable
 `event_id`, so redelivery never scores a game twice.
 
+## Tables the bot hosts
+
+Instead of waiting for a player to post a room link, the tournament can ask
+this bot for a table (`POST …/table`). The bot creates the room, so it is the
+room's host, and runs the match:
+
+1. Its room card appears in the thread, with one ping asking the players who
+   aren't in the room yet to open it and enter their name.
+2. Each player it recognises is made a **host as well**, so anyone in the match
+   can start a game or press **Play next game**. Two people doing it at once
+   is harmless: the site only opens one new game.
+3. Players are put in the line-up's seats, and moved back if they change seat
+   before the game starts. Players don't have to be online: once someone has
+   entered the room, the site keeps their place.
+4. The game starts 20 seconds after everyone is seated.
+5. When the tournament has processed the result and sent the next line-up, the
+   next game opens (at least 60 seconds after the last one ended) and the
+   players are moved to their new seats. A line-up of `null` holds the bot
+   back, for example while a result is waiting to be confirmed.
+
+The bot stays a spectator, so it never sees the key. It sends the 25 words for
+each game from its own English list (`codenames/words.py`) and doesn't repeat a
+word within a room, as far as it remembers. If a host picks another word
+language in the room, the bot leaves starting to the players. Tables are kept in
+the database, so all of this carries on after a restart.
+
+In code, tables come from `CodenamesTables.open(TableRequest(...))` in
+`codenames/tables.py`. It doesn't depend on the tournament: a request names a
+channel, players and, optionally, a line-up of its own.
+
 ## Configuration
 
 | This bot (`.env`) | Description |
@@ -121,6 +151,7 @@ All requests carry `Authorization: Bearer <BRIDGE_TOKEN>`. All bodies are JSON.
 | `GET /api/bridge/codenames/bindings/{channel_id}` | — | The binding, each watched room's live status (below), and each result's delivery status. |
 | `DELETE /api/bridge/codenames/bindings/{channel_id}[?keep_watching=1]` | — | `{"removed": bool}`. Also stops watching the thread's rooms unless `keep_watching`. |
 | `POST /api/bridge/codenames/bindings/{channel_id}/redeliver` | — | `{"requeued": n}`. Sends every result already reported from the thread again, unchanged (same `event_id`). The tournament uses this to fill in clue history for games it logged by hand. |
+| `POST /api/bridge/codenames/bindings/{channel_id}/table` | — | `{"room_id", "room_url", "created", "hosted"}`. Creates a room hosted by this bot for the bound match. If the thread already has a watched room, that one is returned (`"created": false`; `"hosted": false` if a player made it), so it's safe to repeat. `404` if the thread isn't bound, `502` if codenames.game didn't make a room. |
 
 `external_ref` is at most 100 characters; `players` is at most 10 IDs.
 `player_names`, `lineup` and `deadline` (unix seconds when the round ends) are
@@ -146,7 +177,7 @@ line-up doesn't count as a change.
 Each entry in `rooms` from `GET` looks like this:
 
 ```json
-{"room_id": "juzaf-hitos", "room_url": "https://codenames.game/r/juzaf-hitos", "connected": true,
+{"room_id": "juzaf-hitos", "room_url": "https://codenames.game/r/juzaf-hitos", "hosted": false, "connected": true,
  "game_number": 2, "phase": "in_progress", "active_team": "red", "active_role": "operatives",
  "waiting_on": [{"name": "Alice", "discord_user_id": "222"}],
  "turn_started_at": "2026-10-12T10:00:00+00:00", "clue": {"word": "OCEAN", "number": "2"},

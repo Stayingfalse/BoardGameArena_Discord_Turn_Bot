@@ -333,7 +333,7 @@ Things to know:
 
 ### Codenames tournaments
 
-The bot can feed results to the [Codenames Tournament bot](https://github.com/Stayingfalse/CodwellTornement). The tournament binds each match thread to its match. Players post their room link in the thread. The card shows each game's expected seats (✅ or ⚠️ as people sit down) and matches seats to players by name. Every finished game is reported back with its full clue history and scored automatically, with a confirm button when the seats don't match the line-up. Set `BRIDGE_TOKEN` and `BRIDGE_CALLBACK_URLS`. Setup and the API are in [docs/tournament-bridge.md](docs/tournament-bridge.md).
+The bot can feed results to the [Codenames Tournament bot](https://github.com/Stayingfalse/CodwellTornement). The tournament binds each match thread to its match. Players post their room link in the thread. The card shows each game's expected seats (✅ or ⚠️ as people sit down) and matches seats to players by name. Every finished game is reported back with its full clue history and scored automatically, with a confirm button when the seats don't match the line-up. The tournament can also ask the bot to [create and host the room](docs/tournament-bridge.md#tables-the-bot-hosts), so it seats the players and starts every game itself. Set `BRIDGE_TOKEN` and `BRIDGE_CALLBACK_URLS`. Setup and the API are in [docs/tournament-bridge.md](docs/tournament-bridge.md).
 
 ## 3. Discord commands
 
@@ -539,6 +539,8 @@ The site runs on [boardgame.io](https://boardgame.io) behind Socket.IO. The bot 
 | `src/bga_turn/codenames/client.py` | Socket.IO connection to one room as a spectator |
 | `src/bga_turn/codenames/state.py` | Follows a match from socket events; whose turn, scores, clue (no I/O) |
 | `src/bga_turn/codenames/monitor.py` | One client per room; cards, turn pings, play-again, closing rooms |
+| `src/bga_turn/codenames/tables.py` | Tables the bot creates and hosts: seats players, starts games, opens the next one |
+| `src/bga_turn/codenames/words.py` | Word list for the games the bot starts |
 | `src/bga_turn/codenames/cards.py` | Renders Codenames cards and turn pings (no I/O) |
 | `src/bga_turn/codenames/views.py` | Persistent "I'm playing" button and seat picker |
 | `src/bga_turn/codenames/posting.py` | Posts as the "Codenames" webhook, or as the bot without Manage Webhooks |

@@ -52,6 +52,7 @@ from .database import LinkConflictError, redact_global_stats
 from .utils import format_game_name
 from .bga.links import build_table_url
 from .codenames.links import build_room_url
+from .codenames.models import TOURNAMENT_REQUESTER
 
 if TYPE_CHECKING:
     from .app import BgaDiscordBot
@@ -872,6 +873,8 @@ async def _dashboard_guild_tables(request: web.Request, ctx: GuildContext) -> we
         creators = {}
 
     def _creator_name(user_id: str) -> str:
+        if user_id == TOURNAMENT_REQUESTER:
+            return "the tournament"
         member = creators.get(user_id)
         return member.display_name if member is not None else "a former member"
 

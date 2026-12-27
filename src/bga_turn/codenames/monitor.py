@@ -57,7 +57,7 @@ _PING_THREAD_RETRY_SECONDS = 600
 _TURN_STARTED_KEY = "turn_started_at"  # unix seconds
 _REMINDED_KEY = "reminded_at"  # unix seconds
 # The tournament's number for this game ("Game 2" of the match), shown instead of the room's own count.
-_MATCH_GAME_KEY = "match_game"
+MATCH_GAME_KEY = "match_game"
 
 ClientFactory = Callable[..., CodenamesRoomClient]
 
@@ -123,12 +123,14 @@ def device_aliases(view: GameView, links: dict[str, str]) -> dict[str, str]:
 
 def shown_game_number(game: CodenamesGame) -> int:
     """The number cards and pings call this game: the tournament's, when it has given one."""
-    number = game.state.get(_MATCH_GAME_KEY)
+    number = game.state.get(MATCH_GAME_KEY)
     return number if isinstance(number, int) else game.game_number
 
 
 # Told once per finished game: the watch, the game, the final view and seat -> Discord user links.
 GameFinishedListener = Callable[[CodenamesWatch, CodenamesGame, GameView, dict[str, str]], Awaitable[None]]
+# Told after every update of a room: the room ID, the view and seat -> Discord user links.
+RoomUpdatedListener = Callable[[str, GameView, dict[str, str]], Awaitable[None]]
 
 
 class CodenamesMonitor:
@@ -177,6 +179,7 @@ class CodenamesMonitor:
         self._messages: dict[tuple[int, bool], discord.Message] = {}
         self._signatures: dict[tuple[int, bool], str] = {}
         self.game_finished_listeners: list[GameFinishedListener] = []
+        self.room_updated_listeners: list[RoomUpdatedListener] = []
         self._member_name_cache: dict[tuple[str, str], tuple[list[str], float]] = {}
 
     # ------------------------------------------------------------------
@@ -234,6 +237,9 @@ class CodenamesMonitor:
         """Redraw the room's cards now (after someone claims a seat, for example)."""
         if room_id in self._views:
             self._schedule(room_id, delay=0)
+
+    def client_for(self, room_id: str) -> CodenamesRoomClient | None:
+        return self._clients.get(room_id)
 
     def latest_view(self, room_id: str) -> GameView | None:
         return self._views.get(room_id)
@@ -323,10 +329,15 @@ class CodenamesMonitor:
             links = await self.seat_links(room_id, view)
             for watch in await self.db.list_codenames_watches(room_id):
                 try:
-                    lineup = await self._current_lineup(watch)
+                    lineup = await self.current_lineup(watch)
                     await self._update_watch(watch, view, game_number, links, lineup=lineup)
                 except Exception:
                     LOGGER.exception("Codenames room %s: update failed for watch %s", room_id, watch.watch_id)
+            for listener in self.room_updated_listeners:
+                try:
+                    await listener(room_id, view, links)
+                except Exception:
+                    LOGGER.exception("Codenames room %s: a room listener failed", room_id)
 
     async def seat_links(self, room_id: str, view: GameView | None) -> dict[str, str]:
         """Seat -> Discord user for everyone in *room_id* (see :func:`seat_links`)."""
@@ -404,11 +415,16 @@ class CodenamesMonitor:
                 return True
         return False
 
-    async def _current_lineup(self, watch: CodenamesWatch) -> cards.Lineup | None:
+    async def current_lineup(self, watch: CodenamesWatch) -> cards.Lineup | None:
         """The seats a tournament expects in this channel, unless the line-up is older than
-        the last result reported from here (then it is for a game already played)."""
+        the last result reported from here (then it is for a game already played). Without
+        a tournament: the line-up the room's table was opened with, if any."""
         binding = await self.db.get_codenames_binding(watch.channel_id)
-        if binding is None or not await self.db.codenames_lineup_is_current(binding):
+        if binding is None:
+            table = await self.db.get_codenames_table(watch.room_id)
+            hosted_here = table is not None and table.channel_id == watch.channel_id
+            return cards.Lineup.from_binding(table.lineup) if hosted_here else None
+        if not await self.db.codenames_lineup_is_current(binding):
             return None
         return cards.Lineup.from_binding(binding.lineup)
 
@@ -442,9 +458,9 @@ class CodenamesMonitor:
             if watch.ping_thread_id or (players and view.phase != "finished"):
                 thread = await self._ping_target(watch, channel, players, refresh=False)
                 thread = thread if thread is not channel else None
-        if lineup is not None and view.phase != "finished" and game.state.get(_MATCH_GAME_KEY) != lineup.game:
+        if lineup is not None and view.phase != "finished" and game.state.get(MATCH_GAME_KEY) != lineup.game:
             # Fixed once the game ends, so the card doesn't move on with the tournament afterwards.
-            state = {**game.state, _MATCH_GAME_KEY: lineup.game}
+            state = {**game.state, MATCH_GAME_KEY: lineup.game}
             await self.db.update_codenames_game(game.game_id, state=state)
             game.state = state
         data = cards.CardData(
@@ -726,8 +742,13 @@ class CodenamesMonitor:
             return
         if lineup is None or game.state.get(_LINEUP_SENT_KEY) == lineup.key or cards.lineup_ready(view, lineup, links):
             return
+        hosted = await self.db.get_codenames_table(watch.room_id) is not None
+        if hosted and all(user_id in links.values() for _, _, user_id in lineup.seats):
+            return  # everyone is in the room: the bot seats them, so there's nothing to do
         await self._delete_ping(watch, game, key=_LINEUP_PING_KEY, via_key=_LINEUP_PING_VIA_KEY)
-        text, user_ids = cards.build_lineup_ping(lineup)
+        text, user_ids = cards.build_lineup_ping(lineup, hosted=hosted)
+        if hosted:
+            user_ids = [uid for uid in user_ids if str(uid) not in links.values()]
         target = await self._ping_target(watch, channel, user_ids)
         sent, poster = await self._send(
             "send_codenames_lineup",

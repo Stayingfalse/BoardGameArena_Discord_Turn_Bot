@@ -25,6 +25,7 @@ from .bridge.service import TournamentBridge
 from .codenames.commands import CodenamesCommands
 from .codenames.identity import DEFAULT_BOT_NAMES, parse_bot_names
 from .codenames.monitor import CodenamesMonitor
+from .codenames.tables import CodenamesTables
 from .codenames.views import ClaimSeatPersistentView
 
 
@@ -131,9 +132,16 @@ class BgaDiscordBot(commands.Bot):
             if codenames_enabled
             else None
         )
+        self.codenames_tables = (
+            CodenamesTables(database, self.codenames_monitor) if self.codenames_monitor is not None else None
+        )
         self.bridge = (
             TournamentBridge(
-                database, self.codenames_monitor, token=bridge_token, callback_urls=list(bridge_callback_urls)
+                database,
+                self.codenames_monitor,
+                token=bridge_token,
+                callback_urls=list(bridge_callback_urls),
+                tables=self.codenames_tables,
             )
             if self.codenames_monitor is not None and bridge_token
             else None
@@ -232,6 +240,8 @@ class BgaDiscordBot(commands.Bot):
         self.monitor.stop()
         if self.bridge is not None:
             await self.bridge.stop()
+        if self.codenames_tables is not None:
+            await self.codenames_tables.stop()
         if self.codenames_monitor is not None:
             await self.codenames_monitor.stop()
         self.database.close()

@@ -101,12 +101,14 @@ def seat_label(team: str, role: str) -> str:
     return f"{TEAM_EMOJI.get(team, '')} {tr(_ROLE_KEYS[role])}"
 
 
-def build_lineup_ping(lineup: Lineup) -> tuple[str, list[int]]:
+def build_lineup_ping(lineup: Lineup, *, hosted: bool = False) -> tuple[str, list[int]]:
+    """*hosted*: the bot runs the room and seats people itself, so they only have to enter it."""
     rows = []
     for team in TEAMS:
         rows.append(" · ".join(f"{seat_label(t, r)} <@{u}>" for t, r, u in lineup.seats if t == team))
     user_ids = [int(u) for _, _, u in lineup.seats if u.isdigit()]
-    return tr("cn_lineup_ping", game=lineup.game, seats="\n".join(rows)), list(dict.fromkeys(user_ids))
+    key = "cn_lineup_ping_hosted" if hosted else "cn_lineup_ping"
+    return tr(key, game=lineup.game, seats="\n".join(rows)), list(dict.fromkeys(user_ids))
 
 
 def _lineup_block(view: GameView, lineup: Lineup, links: dict[str, str]) -> str:

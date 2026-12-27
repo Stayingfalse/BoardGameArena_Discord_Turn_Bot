@@ -11,8 +11,8 @@ import json
 import sqlite3
 import threading
 
-from ..utils import json_dumps, utc_now_iso
-from .models import CodenamesGame, CodenamesPlayer, CodenamesRoom, CodenamesWatch
+from ..utils import json_dumps, json_loads_list, utc_now_iso
+from .models import CodenamesGame, CodenamesPlayer, CodenamesRoom, CodenamesTable, CodenamesWatch
 
 PROVIDER = "codenames"
 GAME_NAME = "Codenames"
@@ -84,6 +84,37 @@ class CodenamesStore:
             )
             self._connection.commit()
         return game_count, is_new
+
+    # ------------------------------------------------------------------
+    # Tables (rooms the bot hosts)
+    # ------------------------------------------------------------------
+
+    def add_codenames_table(self, table: CodenamesTable) -> None:
+        """Remember that the bot hosts ``table.room_id``. The room must exist."""
+        with self._lock:
+            self._connection.execute(
+                """
+                INSERT OR REPLACE INTO codenames_tables
+                    (room_id, guild_id, channel_id, requested_by, players_json, lineup_json, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    table.room_id,
+                    table.guild_id,
+                    table.channel_id,
+                    table.requested_by,
+                    json_dumps(table.players),
+                    json_dumps(table.lineup) if table.lineup is not None else None,
+                    table.created_at or utc_now_iso(),
+                ),
+            )
+            self._connection.commit()
+
+    def get_codenames_table(self, room_id: str) -> CodenamesTable | None:
+        """The table, or ``None`` when the bot doesn't host this room."""
+        with self._lock:
+            row = self._connection.execute("SELECT * FROM codenames_tables WHERE room_id = ?", (room_id,)).fetchone()
+        return _row_to_table(row) if row is not None else None
 
     # ------------------------------------------------------------------
     # Watches
@@ -534,6 +565,22 @@ def _row_to_room(row: sqlite3.Row) -> CodenamesRoom:
         bot_player_id=row["bot_player_id"],
         current_match_id=row["current_match_id"],
         game_count=int(row["game_count"]),
+    )
+
+
+def _row_to_table(row: sqlite3.Row) -> CodenamesTable:
+    try:
+        lineup = json.loads(row["lineup_json"] or "null")
+    except json.JSONDecodeError:
+        lineup = None
+    return CodenamesTable(
+        room_id=row["room_id"],
+        guild_id=row["guild_id"],
+        channel_id=row["channel_id"],
+        requested_by=row["requested_by"],
+        players=json_loads_list(row["players_json"]),
+        lineup=lineup if isinstance(lineup, dict) else None,
+        created_at=row["created_at"],
     )
 
 
