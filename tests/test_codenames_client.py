@@ -168,3 +168,45 @@ async def test_errors_in_a_handler_are_logged_not_raised(caplog):
     await client._on_event("sync", "m1", {"state": {"_stateID": 1}})
     assert "card update failed" in caplog.text
     assert client._close_reason is None
+
+
+async def _joined_client(views=None) -> CodenamesRoomClient:
+    client = _client(views if views is not None else [])
+    await client._handle_event("createdMatch", ("test-room", "m1", "0", "test-creds-bot", SHARD))
+    await client._handle_event("sync", ("m1", {
+        "state": {"_stateID": 7, "G": {"lockTeams": True}, "ctx": {}},
+        "filteredMetadata": [{"id": 0, "name": "Bot", "isHost": True}, {"id": 1, "name": "Ann"}],
+        "setupData": {"wordLanguage": "en"},
+    }))
+    client._sio.emitted.clear()
+    return client
+
+
+async def test_host_actions_are_sent_the_way_the_site_sends_them():
+    client = await _joined_client()
+    assert await client.join_team("red", "spymasters", "1")
+    assert await client.make_host("1")
+    assert await client.play_again()
+    [(event, (action, *rest)), promote, again] = client._sio.emitted
+    assert (event, rest) == ("update", [7, "m1", "0"])
+    assert action == {"type": "MAKE_MOVE", "payload": {
+        "type": "joinTeam", "args": ["red", "spymasters", "1"], "playerID": "0", "credentials": "test-creds-bot",
+    }}
+    assert promote == ("updatePlayer", ("m1", "0", "test-creds-bot", {"playerID": "1", "isHost": True}))
+    assert again == ("playAgain", ("m1", "0", "test-creds-bot"))
+
+
+async def test_host_actions_do_nothing_while_disconnected():
+    client = await _joined_client()
+    client._joined.clear()
+    assert not await client.start_match(["A"] * 25)
+    assert client._sio.emitted == []
+
+
+async def test_the_view_says_who_hosts_and_follows_setting_changes():
+    views: list = []
+    client = await _joined_client(views)
+    assert (views[-1].host_ids, views[-1].teams_locked, views[-1].word_language) == (["0"], True, "en")
+    await client._handle_event("setupData", ("m1", {"gameName": "cno2", "setupData": {"wordLanguage": "de"}}))
+    await client._handle_event("matchData", ("m1", [{"id": 0, "name": "Bot"}, {"id": 1, "name": "Ann", "isHost": True}]))
+    assert (views[-1].host_ids, views[-1].word_language) == (["1"], "de")

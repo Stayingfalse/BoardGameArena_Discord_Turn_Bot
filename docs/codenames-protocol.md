@@ -95,3 +95,34 @@ phase `lobby`.
 - On `playNextMatch`, re-emit `sync` for the new match. As a fallback, a fresh
   `sync("default", ...)` with the room's stored credentials resolves straight
   to the current match.
+
+## Hosting a room
+
+Tried against the live server on 2026-12-27.
+
+- **Creating:** in the lobby, emit `sync("default", null, <creds>, {playerName,
+  playerImage, playerLocale, credentials})` **without a `roomID`**. The answer is
+  `createdMatch(roomID, matchID, "0", creds, serverURL, "cno2")`. The creator is
+  player 0 and has `isHost: true` in `matchData`. Reconnecting with the same
+  credentials gives the host seat back.
+- **Moves:** `update({type: "MAKE_MOVE", payload: {type, args, playerID,
+  credentials}}, stateID, matchID, playerID)`.
+
+| Move | Args | Notes |
+|---|---|---|
+| `joinTeam` | `team, role, playerID` | Seats another player when `playerID` is given. Works for players who are offline and during a game. Ignored while teams are locked |
+| `leaveTeam` | `playerID` | Makes them a spectator |
+| `setLockTeams` | `bool` | |
+| `startMatch` | `[{word, packName}, …]` | The client supplies the words (25 or more); the server picks the key |
+
+- **Other events:** `updatePlayer(matchID, ownPlayerID, creds, {playerID,
+  isHost: true})` makes someone a host; the server ignores it from a non-host.
+  `playAgain(matchID, playerID, creds)` opens the room's next game; the server
+  ignores it from a non-host, or for a match that already has a successor.
+- **`setupData(matchID, {gameName, setupData})`** is broadcast when a host changes
+  the settings (`wordLanguage`, packs, timer).
+- Hosts stay hosts after "play again", and offline players are carried over with
+  their player IDs.
+- Moves are **not** limited to hosts by the server (`joinTeam` for others,
+  `setLockTeams` and `startMatch` all worked from a non-host); the site only
+  hides the buttons. So locking teams deters, but doesn't prevent, seat changes.

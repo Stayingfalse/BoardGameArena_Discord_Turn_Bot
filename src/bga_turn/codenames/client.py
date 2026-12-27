@@ -1,4 +1,4 @@
-"""Socket.IO connection to one codenames.game room, as a spectator.
+"""Socket.IO connection to one codenames.game room, as a spectator (and sometimes its host).
 
 Join flow (see ``docs/codenames-protocol.md``): connect to the lobby, emit
 ``sync("default", ...)`` with our room ID and credentials; the lobby answers
@@ -8,6 +8,12 @@ Join flow (see ``docs/codenames-protocol.md``): connect to the lobby, emit
 Every (re)connect starts from the lobby with ``"default"``. That one path
 resolves the current match after a restart, a dropped connection or a "play
 again", so there is no separate recovery logic.
+
+:func:`create_room` makes a new room. Whoever creates a room is its host, so a
+client that joins it with the same credentials can use the host actions
+(:meth:`CodenamesRoomClient.join_team` and friends). Every action is
+fire-and-forget: the server answers an accepted one with a state change and
+ignores the rest, so callers check the next :class:`GameView`.
 """
 
 from __future__ import annotations
@@ -36,6 +42,74 @@ CLOSE_FAILED = "failed"
 
 ViewCallback = Callable[[GameView], Awaitable[None]]
 ClosedCallback = Callable[[str], Awaitable[None]]
+
+
+class RoomCreationError(Exception):
+    """codenames.game didn't give us a new room."""
+
+
+def _new_socket(http: aiohttp.ClientSession) -> socketio.AsyncClient:
+    proxy = os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy")
+    return socketio.AsyncClient(
+        reconnection=False,
+        http_session=http,
+        websocket_extra_options={"proxy": proxy} if proxy else {},
+    )
+
+
+async def _connect_socket(sio: socketio.AsyncClient, server_url: str) -> None:
+    parsed = urlparse(server_url)
+    await sio.connect(
+        f"{parsed.scheme}://{parsed.netloc}",
+        namespaces=[NAMESPACE],
+        transports=["websocket"],
+        socketio_path=f"{parsed.path.rstrip('/')}/socket.io",
+    )
+
+
+async def create_room(
+    *, credentials: str, bot_name: str, lobby_url: str = LOBBY_URL, locale: str = "en", timeout: float = 8.0
+) -> str:
+    """Create a classic Codenames room hosted by *credentials* and return its room ID.
+
+    A ``sync`` for the "default" match without a room ID makes the lobby create
+    one. The connection is closed again straight away: the room stays, and
+    joining it with the same credentials gives the host seat back.
+    """
+    created: asyncio.Future[str] = asyncio.get_running_loop().create_future()
+    info = {"playerName": bot_name, "playerImage": None, "playerLocale": locale, "credentials": credentials}
+
+    async def run() -> str:
+        async with aiohttp.ClientSession(trust_env=True) as http:
+            sio = _new_socket(http)
+
+            async def on_connect() -> None:
+                await sio.emit("sync", ("default", None, credentials, info), namespace=NAMESPACE)
+
+            async def on_created(room_id, *_args) -> None:
+                if not created.done():
+                    created.set_result(str(room_id))
+
+            async def on_error(*args) -> None:
+                if not created.done():
+                    created.set_exception(RoomCreationError(f"the server refused: {args}"))
+
+            sio.on("connect", namespace=NAMESPACE, handler=on_connect)
+            sio.on("createdMatch", namespace=NAMESPACE, handler=on_created)
+            sio.on("sync-error", namespace=NAMESPACE, handler=on_error)
+            try:
+                await _connect_socket(sio, lobby_url)
+                return await created
+            finally:
+                if sio.connected:
+                    await sio.disconnect()
+
+    try:
+        return await asyncio.wait_for(run(), timeout=timeout)
+    except asyncio.TimeoutError as error:
+        raise RoomCreationError("no answer from codenames.game") from error
+    except (socketio.exceptions.SocketIOError, aiohttp.ClientError, OSError) as error:
+        raise RoomCreationError(f"connection failed: {error}") from error
 
 
 class CodenamesRoomClient:
@@ -140,20 +214,12 @@ class CodenamesRoomClient:
         """Connect once and stay until the connection ends; return whether we got into the room."""
         self._joined.clear()
         self._connection_ended.clear()
-        parsed = urlparse(self._server_url)
-        origin = f"{parsed.scheme}://{parsed.netloc}"
-        socket_path = f"{parsed.path.rstrip('/')}/socket.io"
-        proxy = os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy")
         async with aiohttp.ClientSession(trust_env=True) as http:
-            sio = socketio.AsyncClient(
-                reconnection=False,
-                http_session=http,
-                websocket_extra_options={"proxy": proxy} if proxy else {},
-            )
+            sio = _new_socket(http)
             self._sio = sio
             self._register_handlers(sio)
             try:
-                await sio.connect(origin, namespaces=[NAMESPACE], transports=["websocket"], socketio_path=socket_path)
+                await _connect_socket(sio, self._server_url)
                 try:
                     await asyncio.wait_for(self._joined.wait(), timeout=self.join_timeout)
                 except asyncio.TimeoutError:
@@ -170,6 +236,57 @@ class CodenamesRoomClient:
                 self._sio = None
                 if sio.connected:
                     await sio.disconnect()
+
+    # ------------------------------------------------------------------
+    # Host actions: only work while the bot is a host of the room
+    # ------------------------------------------------------------------
+
+    async def join_team(self, team: str, role: str, player_id: str) -> bool:
+        """Put a player in a seat, taking them out of any other."""
+        return await self._move("joinTeam", team, role, player_id)
+
+    async def leave_team(self, player_id: str) -> bool:
+        """Make a player a spectator."""
+        return await self._move("leaveTeam", player_id)
+
+    async def unlock_teams(self) -> bool:
+        return await self._move("setLockTeams", False)
+
+    async def start_match(self, words: list[str]) -> bool:
+        """Deal the cards. The server picks the key; the client supplies the 25 words."""
+        return await self._move("startMatch", [{"word": word, "packName": "classic"} for word in words])
+
+    async def make_host(self, player_id: str) -> bool:
+        """Make a player a host too. Hosts stay hosts in the room's next games."""
+        return await self._send("updatePlayer", self.credentials, {"playerID": player_id, "isHost": True})
+
+    async def play_again(self) -> bool:
+        """Open the room's next game. The server ignores it if the room already moved on."""
+        return await self._send("playAgain", self.credentials)
+
+    async def _move(self, move: str, *args) -> bool:
+        if self.tracker is None:
+            return False
+        payload = {"type": move, "args": list(args), "playerID": self.player_id, "credentials": self.credentials}
+        action = {"type": "MAKE_MOVE", "payload": payload}
+        return await self._emit_in_match("update", (action, self.tracker.state_id, self.tracker.match_id, self.player_id))
+
+    async def _send(self, event: str, *args) -> bool:
+        if self.tracker is None:
+            return False
+        return await self._emit_in_match(event, (self.tracker.match_id, self.player_id, *args))
+
+    async def _emit_in_match(self, event: str, args: tuple) -> bool:
+        """Send if we are in the room right now; ``False`` when we aren't."""
+        in_room = self._sio is not None and self._joined.is_set() and self._move_to is None
+        if not in_room or self.player_id is None or self.tracker is None or self.tracker.state is None:
+            return False
+        try:
+            await self._sio.emit(event, args, namespace=NAMESPACE)
+        except (socketio.exceptions.SocketIOError, aiohttp.ClientError, OSError) as error:
+            log.warning("Codenames room %s: could not send %s: %s", self.room_id, event, error)
+            return False
+        return True
 
     # ------------------------------------------------------------------
     # Socket events
@@ -251,6 +368,10 @@ class CodenamesRoomClient:
         elif event == "matchData":
             if self.tracker is not None and args and args[0] == self.tracker.match_id:
                 self.tracker.apply_match_data(args[1] if len(args) > 1 else [])
+                await self._emit_view()
+        elif event == "setupData":
+            if self.tracker is not None and len(args) > 1 and args[0] == self.tracker.match_id:
+                self.tracker.apply_setup_data((args[1] or {}).get("setupData"))
                 await self._emit_view()
         elif event == "playNextMatch":
             # "Play again": the room has a new match. Resolve it from the room.

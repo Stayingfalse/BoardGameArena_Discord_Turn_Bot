@@ -156,6 +156,20 @@ CREATE TABLE IF NOT EXISTS codenames_devices (
     FOREIGN KEY (room_id) REFERENCES codenames_rooms(room_id) ON DELETE CASCADE
 );
 
+-- Rooms the bot created itself and hosts (see codenames/tables.py).
+CREATE TABLE IF NOT EXISTS codenames_tables (
+    room_id TEXT NOT NULL PRIMARY KEY,
+    guild_id TEXT NOT NULL,
+    channel_id TEXT NOT NULL,
+    requested_by TEXT NOT NULL,
+    -- JSON list of the Discord user IDs the table is for; empty means anyone.
+    players_json TEXT NOT NULL DEFAULT '[]',
+    -- JSON line-up for tables without a tournament binding, or NULL.
+    lineup_json TEXT,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (room_id) REFERENCES codenames_rooms(room_id) ON DELETE CASCADE
+);
+
 -- Discord members tagged as expected players for a watched room.
 CREATE TABLE IF NOT EXISTS codenames_watch_members (
     watch_id INTEGER NOT NULL,

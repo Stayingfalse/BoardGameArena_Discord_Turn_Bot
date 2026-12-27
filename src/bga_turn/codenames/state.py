@@ -78,6 +78,11 @@ class GameView:
     board: tuple[BoardCard, ...] = ()
     # Every clue of the match so far, with its guesses.
     turns: tuple[ClueTurn, ...] = ()
+    # Players (the bot included) who are hosts: they can start games and move people.
+    host_ids: list[str] = field(default_factory=list)
+    teams_locked: bool = False
+    # Language of the word pack chosen in the room, e.g. "en".
+    word_language: str | None = None
 
     @property
     def turn_key(self) -> str | None:
@@ -105,6 +110,8 @@ class MatchTracker:
         self.state: dict[str, Any] | None = None
         self.player_names: dict[str, str] = {}
         self.connected_ids: set[str] = set()
+        self.host_ids: set[str] = set()
+        self.word_language: str | None = None
         self._clue: Clue | None = None
         self._last_guess: Guess | None = None
         self._turns: list[ClueTurn] = []
@@ -121,6 +128,11 @@ class MatchTracker:
         self._turns = []
         self._read_log(payload.get("log") or [])
         self.apply_match_data(payload.get("filteredMetadata") or [])
+        self.apply_setup_data(payload.get("setupData"))
+
+    def apply_setup_data(self, setup: Any) -> None:
+        if isinstance(setup, dict) and isinstance(setup.get("wordLanguage"), str):
+            self.word_language = setup["wordLanguage"]
 
     def apply_patch(self, prev_state_id: int, state_id: int, operations: list[dict], log_entries: list[dict]) -> bool:
         """Apply a ``patch`` event. Returns ``False`` when it doesn't follow on
@@ -147,6 +159,10 @@ class MatchTracker:
                 self.connected_ids.add(player_id)
             else:
                 self.connected_ids.discard(player_id)
+            if player.get("isHost"):
+                self.host_ids.add(player_id)
+            else:
+                self.host_ids.discard(player_id)
 
     def _read_log(self, entries: list[dict[str, Any]]) -> None:
         for entry in entries:
@@ -247,6 +263,9 @@ class MatchTracker:
                 if isinstance(card, dict)
             ),
             turns=tuple(ClueTurn(turn.clue, list(turn.guesses)) for turn in self._turns),
+            host_ids=sorted(self.host_ids, key=_id_sort_key),
+            teams_locked=bool(g.get("lockTeams")),
+            word_language=self.word_language,
         )
 
 

@@ -9,7 +9,9 @@ from test_codenames_monitor import CHANNEL, DISCORD, GUILD, ROOM, FakeChannel, _
 
 from bga_turn.bridge.api import create_bridge_app
 from bga_turn.bridge.service import TournamentBridge
+from bga_turn.codenames.client import RoomCreationError
 from bga_turn.codenames.commands import CodenamesCommands
+from bga_turn.codenames.tables import CodenamesTables
 
 TOKEN = "s3cret-token"
 AUTH = {"Authorization": f"Bearer {TOKEN}"}
@@ -315,3 +317,56 @@ async def test_api_queues_a_thread_s_results_again(api):
 async def test_api_rejects_bad_bindings(api, body):
     response = await api.put(f"/api/bridge/codenames/bindings/{CHANNEL}", json=body, headers=AUTH)
     assert response.status == 400
+
+
+# ----------------------------------------------------------------------
+# Tables the bot hosts
+# ----------------------------------------------------------------------
+
+TABLE_URL = f"/api/bridge/codenames/bindings/{CHANNEL}/table"
+
+
+@pytest.fixture
+async def table_api(aiohttp_client, database, monitor):
+    async def create_room(**_):
+        return "fresh-room"
+
+    tables = CodenamesTables(database, monitor, create_room=create_room)
+    bridge = _bridge(database, monitor)
+    bridge.tables = tables
+    client = await aiohttp_client(create_bridge_app(bridge, token=TOKEN))
+    client.tables = tables
+    yield client
+    await tables.stop()
+
+
+async def _bind_match(api) -> None:
+    body = {"guild_id": GUILD, "external_ref": "R1M2", "players": PLAYERS}
+    response = await api.put(f"/api/bridge/codenames/bindings/{CHANNEL}", json=body, headers=AUTH)
+    assert response.status == 200
+
+
+async def test_api_opens_one_table_per_bound_thread(table_api):
+    assert (await table_api.post(TABLE_URL, headers=AUTH)).status == 404  # not bound yet
+    await _bind_match(table_api)
+    assert (await table_api.post(TABLE_URL)).status == 401
+
+    first = await (await table_api.post(TABLE_URL, headers=AUTH)).json()
+    assert first == {
+        "room_id": "fresh-room", "room_url": "https://codenames.game/r/fresh-room", "created": True, "hosted": True
+    }
+    again = await (await table_api.post(TABLE_URL, headers=AUTH)).json()
+    assert again == {**first, "created": False}
+
+    status = await (await table_api.get(f"/api/bridge/codenames/bindings/{CHANNEL}", headers=AUTH)).json()
+    assert [(room["room_id"], room["hosted"]) for room in status["rooms"]] == [("fresh-room", True)]
+
+
+async def test_api_reports_when_the_site_will_not_make_a_room(table_api):
+    async def refuse(**_):
+        raise RoomCreationError("no answer")
+
+    table_api.tables._create_room = refuse
+    await _bind_match(table_api)
+    response = await table_api.post(TABLE_URL, headers=AUTH)
+    assert response.status == 502

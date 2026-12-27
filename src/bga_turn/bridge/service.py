@@ -19,9 +19,10 @@ from datetime import datetime, timezone
 import aiohttp
 
 from ..codenames.links import build_room_url
-from ..codenames.models import CodenamesGame, CodenamesWatch
+from ..codenames.models import TOURNAMENT_REQUESTER, CodenamesGame, CodenamesWatch
 from ..codenames.monitor import CodenamesMonitor
 from ..codenames.state import ROLES, TEAMS, GameView
+from ..codenames.tables import CodenamesTables, OpenedTable, TableRequest
 from ..database import AsyncDatabase, Database
 from ..utils import utc_now_iso
 from .store import CodenamesBinding, OutboxEntry
@@ -48,6 +49,7 @@ class TournamentBridge:
         *,
         token: str,
         callback_urls: list[str],
+        tables: CodenamesTables | None = None,
         request_timeout: float = 15.0,
         backoff_base: float = 15.0,
         backoff_max: float = 3600.0,
@@ -56,6 +58,7 @@ class TournamentBridge:
     ) -> None:
         self.db = AsyncDatabase(database)
         self.monitor = monitor
+        self.tables = tables
         self.token = token
         self.callback_urls = callback_urls
         self.request_timeout = request_timeout
@@ -122,6 +125,22 @@ class TournamentBridge:
     async def binding_for(self, channel_id: str) -> CodenamesBinding | None:
         return await self.db.get_codenames_binding(channel_id)
 
+    async def open_table(self, binding: CodenamesBinding) -> OpenedTable:
+        """A room hosted by the bot for the bound match, or the one the thread already has.
+
+        Raises :class:`~..codenames.client.RoomCreationError` when the site won't make one."""
+        if self.tables is None:
+            raise RuntimeError("This bridge has no table service.")
+        return await self.tables.open(
+            TableRequest(
+                guild_id=binding.guild_id,
+                channel_id=binding.channel_id,
+                requested_by=TOURNAMENT_REQUESTER,
+                players=tuple(binding.players),
+                reuse_existing=True,
+            )
+        )
+
     async def watches_in(self, channel_id: str, guild_id: str) -> list[CodenamesWatch]:
         return [w for w in await self.db.list_codenames_watches_for_guild(guild_id) if w.channel_id == channel_id]
 
@@ -149,6 +168,7 @@ class TournamentBridge:
         status: dict = {
             "room_id": watch.room_id,
             "room_url": build_room_url(watch.room_id),
+            "hosted": await self.db.get_codenames_table(watch.room_id) is not None,
             "connected": self.monitor.is_watching(watch.room_id),
             "game_number": game.game_number if game else None,
             "phase": view.phase if view is not None else (game.lifecycle_state if game else None),

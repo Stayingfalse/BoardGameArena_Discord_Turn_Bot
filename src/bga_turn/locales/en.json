@@ -244,6 +244,7 @@
   "cn_lineup_unclaimed": "hasn't pressed **I'm playing** yet",
   "cn_lineup_extra": "⚠️ Also on {seat}: {names}",
   "cn_lineup_ping": "📋 **Game {game}** line-up for this match. Please take these seats before starting:\n{seats}",
+  "cn_lineup_ping_hosted": "📋 **Game {game}** is ready. Open the room and enter your name: I'll put you in your seat and start once everyone is in.\n{seats}",
   "cn_invited": "📨 Asked to play: {mentions}. Join the room, then press **I'm playing** to pick your name.",
   "cn_button_open_room": "Open room",
   "cn_button_im_playing": "🙋 I'm playing",
