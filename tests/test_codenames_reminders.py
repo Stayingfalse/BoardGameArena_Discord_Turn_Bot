@@ -160,3 +160,32 @@ async def test_the_binding_reports_whose_turn_it_is(monitor, database):
     assert room["waiting_on"] == [{"name": "Bob", "discord_user_id": "111"}]
     assert room["turn_started_at"].startswith("2027-01-15T08:00:00")
     assert room["game_number"] == 1
+
+
+async def test_no_turn_pings_during_a_live_night_until_it_is_over(monitor, database, channel, clock):
+    quiet_until = T0 + 12 * HOUR
+    database.upsert_codenames_binding(
+        str(CHANNEL), guild_id=GUILD, external_ref="R1M1", players=[], quiet_until=quiet_until
+    )
+    views = await _watch_and_link(monitor, database)
+    await _show(monitor, next(v for v in views if v.turn_key == "red:spymasters"))
+    await _show(monitor, next(v for v in views if v.turn_key == "red:operatives"))
+    assert _turn_pings(channel) == []
+    assert await monitor.send_due_reminders(now=quiet_until - 60) == 0
+
+    # The turn they stopped on is pinged once the night is over, then reminded as usual.
+    assert await monitor.send_due_reminders(now=quiet_until + 60) == 1
+    assert len(_turn_pings(channel)) == 1
+    assert await monitor.send_due_reminders(now=quiet_until + 2 * HOUR) == 0
+    assert await monitor.send_due_reminders(now=quiet_until + 25 * HOUR) == 1
+
+
+async def test_a_live_night_removes_the_ping_from_before_it(monitor, database, channel):
+    views = await _watch_and_link(monitor, database)
+    await _show(monitor, next(v for v in views if v.turn_key == "red:spymasters"))
+    [before] = _turn_pings(channel)
+    database.upsert_codenames_binding(
+        str(CHANNEL), guild_id=GUILD, external_ref="R1M1", players=[], quiet_until=T0 + HOUR
+    )
+    await _show(monitor, next(v for v in views if v.turn_key == "red:operatives"))
+    assert before.deleted and len(_turn_pings(channel)) == 1

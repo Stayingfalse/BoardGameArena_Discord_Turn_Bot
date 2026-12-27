@@ -49,6 +49,9 @@ Codenames watcher.
    - **Reminders:** a turn that has waited `CODENAMES_REMINDER_HOURS` (24 by
      default) is pinged again. Within 48 hours of the round's `deadline`,
      reminders come every 6 hours and say when the round ends.
+   - **Live nights:** until the binding's `quiet_until`, turns aren't pinged,
+     because the players are together. If a turn is still open when that time
+     passes, its player is pinged within a few minutes.
    - **No idle timeout:** tournament threads are never dropped for being idle;
      the tournament ends the watch.
    - **Live status:** the tournament polls the binding every 2 minutes to show
@@ -154,8 +157,8 @@ All requests carry `Authorization: Bearer <BRIDGE_TOKEN>`. All bodies are JSON.
 | `POST /api/bridge/codenames/bindings/{channel_id}/table` | — | `{"room_id", "room_url", "created", "hosted"}`. Creates a room hosted by this bot for the bound match. If the thread already has a watched room, that one is returned (`"created": false`; `"hosted": false` if a player made it), so it's safe to repeat. `404` if the thread isn't bound, `502` if codenames.game didn't make a room. |
 
 `external_ref` is at most 100 characters; `players` is at most 10 IDs.
-`player_names`, `lineup` and `deadline` (unix seconds when the round ends) are
-optional:
+`player_names`, `lineup`, `deadline` (unix seconds when the round ends) and
+`quiet_until` (unix seconds until which turns aren't pinged) are optional:
 
 ```json
 "player_names": {"333": "Carol"},

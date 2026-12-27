@@ -167,9 +167,11 @@ async def _put_binding(request: web.Request) -> web.Response:
                 '"blue": {"spymaster": id, "operative": id}, "red": {...}} or null',
             )
 
-    deadline = body.get("deadline")
-    if deadline is not None and (not isinstance(deadline, int) or isinstance(deadline, bool) or deadline <= 0):
-        return _error(400, "deadline must be a unix timestamp in seconds, or null")
+    times = {}
+    for name in ("deadline", "quiet_until"):
+        value = times[name] = body.get(name)
+        if value is not None and (not isinstance(value, int) or isinstance(value, bool) or value <= 0):
+            return _error(400, f"{name} must be a unix timestamp in seconds, or null")
 
     bridge = request.app[_BRIDGE_KEY]
     binding = await bridge.bind(
@@ -179,7 +181,7 @@ async def _put_binding(request: web.Request) -> web.Response:
         players=list(dict.fromkeys(str(p) for p in players)),
         player_names={str(k): v for k, v in player_names.items()},
         lineup=lineup,
-        deadline=deadline,
+        **times,
     )
     return web.json_response(binding_json(binding))
 
